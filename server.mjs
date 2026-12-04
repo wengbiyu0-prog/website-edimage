@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
@@ -17,9 +18,6 @@ const supabaseUrl = (env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
 const supabaseAnonKey = (env.SUPABASE_ANON_KEY || "").trim();
 const useSupabase = Boolean(supabaseUrl && supabaseAnonKey);
 const appBaseUrl = env.APP_BASE_URL || `http://localhost:${port}`;
-const inviteCode = env.INVITE_CODE || "edimage-world";
-const developerCode = env.DEVELOPER_CODE || "edithfish";
-const inviteLimit = Number(env.INVITE_LIMIT || 10);
 const dataDir = env.DATA_DIR ? resolve(root, env.DATA_DIR) : root;
 const accessStatePath = join(dataDir, "ACCESS-STATE.json");
 const knowledgeBasePath = join(dataDir, "KNOWLEDGE-BASE.md");
@@ -66,27 +64,15 @@ EDIMAGE WORLD 是一个从“一句话念头”进入的文本开放世界。它
 `;
 
 const narrative = createNarrativeEngine({
-  secret: env.NARRATIVE_SECRET || openRouterApiKey || wanqingApiKey || developerCode,
+  secret: env.NARRATIVE_SECRET || openRouterApiKey || wanqingApiKey || randomBytes(32).toString("hex"),
   generate: async (stage, prompt) => {
     if (!hasConfiguredAiProvider()) throw new Error("大模型尚未配置，请由开发者在 Render 设置 OPENROUTER_API_KEY。");
     return parseJsonContent(await generateModelContent(stage, prompt));
   },
   knowledge: buildKnowledgePrompt,
-  authorize: async (grant, completed = false) => {
-    if (grant.mode === "developer") return;
-    const access = await getAccessState();
-    if (completed && access.completedSessions.includes(grant.sessionId)) return;
-    if (!access.issuedInviteSessions.includes(grant.sessionId) || access.inviteCompletions >= inviteLimit) throw new Error("体验名额已用完，请重新验证。");
-  },
   complete: async (session) => withCompletionLock(async () => {
     const access = await getAccessState();
     if (!access.completedStorySessions.includes(session.id)) {
-      if (session.grant.mode === "invite") {
-        if (!access.issuedInviteSessions.includes(session.grant.sessionId) || access.inviteCompletions >= inviteLimit) throw new Error("体验名额已用完。");
-        access.inviteCompletions += 1;
-        access.completedSessions.push(session.grant.sessionId);
-        access.issuedInviteSessions = access.issuedInviteSessions.filter((id) => id !== session.grant.sessionId);
-      }
       access.totalStoryCompletions = Number(access.totalStoryCompletions || 0) + 1;
       access.completedStorySessions.push(session.id);
       await saveAccessState(access);
@@ -127,16 +113,6 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === "POST" && req.url === "/api/access/validate") {
-      await handleAccessValidate(req, res);
-      return;
-    }
-
-    if (req.method === "POST" && req.url === "/api/access/complete") {
-      await handleAccessComplete(req, res);
-      return;
-    }
-
     if (req.method === "POST" && req.url === "/api/story/complete") {
       await handleStoryComplete(req, res);
       return;
@@ -153,7 +129,7 @@ const server = createServer(async (req, res) => {
         ai: getAiHealthState(),
         storage: useSupabase ? "supabase" : "local",
         supabase: health.supabase,
-        inviteLimit,
+        entry: "public",
         totalStoryCompletions: health.accessState.totalStoryCompletions || 0
       });
       return;
@@ -366,87 +342,6 @@ async function handleKnowledgeList(req, res) {
   sendJson(res, 200, {
     ok: true,
     entries
-  });
-}
-
-async function handleAccessValidate(req, res) {
-  const body = await readJsonBody(req);
-  const code = String(body.code || "").trim();
-  const accessState = await getAccessState();
-
-  if (code === developerCode) {
-    sendJson(res, 200, {
-      ok: true,
-      mode: "developer",
-      remaining: "unlimited",
-      sessionId: `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      grant: narrative.grant({ mode: "developer" })
-    });
-    return;
-  }
-
-  const remaining = Math.max(0, inviteLimit - accessState.inviteCompletions);
-
-  if (code !== inviteCode) {
-    sendJson(res, 403, { ok: false, error: "体验码不正确。", remaining });
-    return;
-  }
-
-  if (remaining <= 0) {
-    sendJson(res, 403, { ok: false, error: "体验码可用次数已经用完。", remaining: 0 });
-    return;
-  }
-
-  const sessionId = `invite-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  accessState.issuedInviteSessions.push(sessionId);
-  accessState.issuedInviteSessions = accessState.issuedInviteSessions.slice(-200);
-  await saveAccessState(accessState);
-
-  sendJson(res, 200, {
-    ok: true,
-    mode: "invite",
-    remaining,
-    sessionId,
-    grant: narrative.grant({ mode: "invite", sessionId })
-  });
-}
-
-async function handleAccessComplete(req, res) {
-  const body = await readJsonBody(req);
-  const sessionId = String(body.sessionId || "").trim();
-  const accessState = await getAccessState();
-
-  if (!sessionId || accessState.completedSessions.includes(sessionId)) {
-    sendJson(res, 200, {
-      ok: true,
-      remaining: Math.max(0, inviteLimit - accessState.inviteCompletions),
-      alreadyCounted: true
-    });
-    return;
-  }
-
-  if (!accessState.issuedInviteSessions.includes(sessionId)) {
-    sendJson(res, 403, {
-      ok: false,
-      error: "Invalid invite session",
-      remaining: Math.max(0, inviteLimit - accessState.inviteCompletions)
-    });
-    return;
-  }
-
-  if (accessState.inviteCompletions < inviteLimit) {
-    accessState.inviteCompletions += 1;
-    accessState.completedSessions.push(sessionId);
-    accessState.issuedInviteSessions = accessState.issuedInviteSessions.filter((id) => id !== sessionId);
-    accessState.completedSessions = accessState.completedSessions.slice(-200);
-    accessState.issuedInviteSessions = accessState.issuedInviteSessions.slice(-200);
-    await saveAccessState(accessState);
-  }
-
-  sendJson(res, 200, {
-    ok: true,
-    remaining: Math.max(0, inviteLimit - accessState.inviteCompletions),
-    alreadyCounted: false
   });
 }
 

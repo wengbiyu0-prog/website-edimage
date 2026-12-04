@@ -9,7 +9,7 @@ try {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/api/health", (route) => route.fulfill({ json: { ai: { configured: true } } }));
-    await page.route("**/api/access/validate", (route) => route.fulfill({ json: { ok: true, mode: "developer", grant: "test-grant" } }));
+    page.on("request", (req) => { if (req.url().includes("/api/access/")) errors.push("Unexpected invite check"); });
     let n = 0;
     let failOnce = true;
     await page.route("**/api/narrative", async (route) => {
@@ -23,8 +23,7 @@ try {
     await page.locator('[name="narrativeMode"][value="echo"]').check();
     await page.locator("#ideaInput").fill("母亲的手机亮了");
     await page.locator("#startBtn").click();
-    await page.locator("#accessCodeInput").fill("test-code");
-    await page.locator("#accessSubmitBtn").click();
+    assert.equal(await page.locator("#accessCodeInput").count(), 0);
     await page.locator('[data-screen="story"].active').waitFor();
     assert.equal(await page.locator("#choices button").count(), 0);
     assert.equal(await page.locator("[data-requires-input]").isDisabled(), true);
@@ -45,7 +44,7 @@ try {
     assert.equal(await page.locator("#resultTitle").innerText(), "留言");
     assert.match(await page.locator("#pathCounter").innerText(), /0030/);
     assert.deepEqual(errors, []);
-    console.log(`PASS ${width}px: modes, access, reading, retry, decision, finalize, five skins, no overflow`);
+    console.log(`PASS ${width}px: modes, public entry, reading, retry, decision, finalize, five skins, no overflow`);
     await page.close();
   }
 } finally { await browser.close(); }

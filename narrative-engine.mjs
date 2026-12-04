@@ -54,7 +54,7 @@ export function validateScene(raw, { opening = false, decisionDue = false, endin
   return { text: raw.text.trim(), facts: raw.facts, bible: raw.bible, choices, status, customAllowed: status === "decision" && raw.customAllowed === true };
 }
 
-export function createNarrativeEngine({ secret, generate, knowledge, authorize, complete }) {
+export function createNarrativeEngine({ secret, generate, knowledge, complete }) {
   const envelope = createEnvelope(secret);
   const cache = new Map();
   const inFlight = new Map();
@@ -81,17 +81,13 @@ facts 是完整状态替换，不是增量，包含 characters（各自目标与
     const action = body.action;
     let session;
     if (action === "start") {
-      const grant = envelope.open(body.grant);
-      if (grant.kind !== "access") throw new Error("请先验证邀请码。");
-      await authorize(grant);
       if (!MODES.includes(body.mode)) throw new Error("请选择叙事模式。");
       const idea = String(body.idea || "").trim();
       if (idea.length < 2 || idea.length > 3000) throw new Error("念头请控制在 2–3000 字。");
-      session = { kind: "story", id: randomUUID(), mode: body.mode, idea, grant, expires: Date.now() + 7 * 86400000, scenes: [], path: [], history: [], undoRemaining: 2, facts: {}, bible: null, plan: [2, 4], revision: 0 };
+      session = { kind: "story", id: randomUUID(), mode: body.mode, idea, expires: Date.now() + 7 * 86400000, scenes: [], path: [], history: [], undoRemaining: 2, facts: {}, bible: null, plan: [2, 4], revision: 0 };
     } else {
       session = envelope.open(body.token);
       if (session.kind !== "story") throw new Error("无效的故事进度。");
-      await authorize(session.grant, action === "finalize" && Boolean(session.final));
     }
     if (action === "undo") {
       if (!session.undoRemaining || !session.history.length || session.final) throw new Error("没有可回望的进度。");
@@ -153,7 +149,6 @@ facts 是完整状态替换，不是增量，包含 characters（各自目标与
     return { version: VERSION, token: envelope.seal(session), scene: { ...session.current, facts: undefined, bible: undefined, choices: session.current.choices.map(({ id, label }) => ({ id, label })) }, scenes: session.scenes, path: session.path.map((item) => item.input), undoRemaining: session.undoRemaining, final: session.final || null, mode: session.mode };
   }
   return {
-    grant(access) { return envelope.seal({ ...access, kind: "access", expires: Date.now() + 7 * 86400000 }); },
     async run(body) {
       const key = createHash("sha256").update(JSON.stringify(body)).digest("hex");
       if (cache.has(key)) return cache.get(key);

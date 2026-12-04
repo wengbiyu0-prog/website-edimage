@@ -1192,25 +1192,6 @@
       line-height: 1.8;
     }
 
-    .access-note {
-      margin-top: 14px;
-      padding: 12px 14px;
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      color: var(--text-soft);
-      background: rgba(255,255,255,0.04);
-      line-height: 1.7;
-      font-size: 0.92rem;
-    }
-
-    .access-error {
-      min-height: 22px;
-      margin-top: 10px;
-      color: var(--danger);
-      line-height: 1.6;
-      font-size: 0.92rem;
-    }
-
     .knowledge-grid {
       display: grid;
       grid-template-columns: 1fr 1fr 1fr;
@@ -1671,65 +1652,15 @@
       </div>
     </section>
 
-    <section class="modal hidden" id="accessModal" aria-label="EDIMAGE WORLD 体验码">
-      <div class="modal-panel">
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">threshold code</p>
-            <h2 class="modal-title">输入体验码</h2>
-            <p class="modal-copy">
-              这条小径目前只向受邀体验者开放。体验码会在完成一篇完整互动文本后消耗 1 次。
-            </p>
-          </div>
-          <button class="ghost-btn" id="accessCancelBtn" type="button">返回</button>
-        </div>
-
-        <input id="accessCodeInput" type="password" placeholder="输入体验码或开发者密码" autocomplete="off" />
-        <div class="access-error" id="accessError"></div>
-        <div class="result-actions">
-          <button class="primary-btn" id="accessSubmitBtn" type="button">进入显影</button>
-        </div>
-        <div class="access-note" id="accessNote">
-          体验码剩余次数会由本地后端记录。开发者密码不消耗次数。
-        </div>
-      </div>
-    </section>
   </div>
 
   <script>
-    function readStoredJson(key, fallback) {
-      try {
-        const value = localStorage.getItem(key);
-        return value ? JSON.parse(value) : fallback;
-      } catch (error) {
-        localStorage.removeItem(key);
-        return fallback;
-      }
-    }
-
     function readStoredText(key, fallback) {
       try {
         return localStorage.getItem(key) || fallback;
       } catch (error) {
         return fallback;
       }
-    }
-
-    function readStoredAccess() {
-      const stored = readStoredJson("edimage-access", null);
-      if (!stored) return null;
-
-      // Developer access should not survive a refresh. Invite sessions may persist briefly.
-      if (stored.mode === "developer") {
-        try {
-          localStorage.removeItem("edimage-access");
-        } catch (error) {
-          // Ignore storage cleanup failures.
-        }
-        return null;
-      }
-
-      return stored;
     }
 
     const themePlaceholders = {
@@ -1767,8 +1698,6 @@
       },
       customInput: null,
       finalStory: null,
-      pendingIdea: "",
-      access: readStoredAccess(),
       knowledgeEntries: [],
       storySessionId: "",
       storyCompleted: false,
@@ -1817,12 +1746,6 @@
     const knowledgeText = document.querySelector("#knowledgeText");
     const knowledgeSaveBtn = document.querySelector("#knowledgeSaveBtn");
     const knowledgeList = document.querySelector("#knowledgeList");
-    const accessModal = document.querySelector("#accessModal");
-    const accessCodeInput = document.querySelector("#accessCodeInput");
-    const accessSubmitBtn = document.querySelector("#accessSubmitBtn");
-    const accessCancelBtn = document.querySelector("#accessCancelBtn");
-    const accessError = document.querySelector("#accessError");
-    const accessNote = document.querySelector("#accessNote");
 
     const fallbackDecks = {
       tags: [
@@ -1866,12 +1789,6 @@
       const idea = ideaInput.value.trim();
       if (!idea) return;
 
-      state.pendingIdea = idea;
-      if (!hasDeveloperAccess()) {
-        openAccessModal();
-        return;
-      }
-
       await beginIdeaFlow(idea);
     });
 
@@ -1909,12 +1826,6 @@
     knowledgeOpenBtn.addEventListener("click", openKnowledgeModal);
     knowledgeCloseBtn.addEventListener("click", closeKnowledgeModal);
     knowledgeSaveBtn.addEventListener("click", saveKnowledgeEntry);
-    accessSubmitBtn.addEventListener("click", validateAccessAndContinue);
-    accessCancelBtn.addEventListener("click", closeAccessModal);
-    accessCodeInput.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") validateAccessAndContinue();
-      if (event.key === "Escape") closeAccessModal();
-    });
 
     knowledgeModal.addEventListener("click", (event) => {
       if (event.target === knowledgeModal) closeKnowledgeModal();
@@ -1976,72 +1887,6 @@
     function renderPathCounter() {
       const count = String(Number(state.totalStoryCompletions || 0)).padStart(4, "0");
       pathCounterEl.textContent = `EDIMAGE WORLD / PATH ${count}`;
-    }
-
-    function hasDeveloperAccess() {
-      return state.access?.mode === "developer";
-    }
-
-    function openAccessModal() {
-      accessError.textContent = "";
-      accessCodeInput.value = "";
-      accessNote.textContent = "体验码会在完成一篇完整互动文本后消耗 1 次。开发者密码不消耗次数。";
-      accessModal.classList.remove("hidden");
-      window.setTimeout(() => accessCodeInput.focus(), 60);
-    }
-
-    function closeAccessModal() {
-      accessModal.classList.add("hidden");
-      state.pendingIdea = "";
-      startBtn.disabled = ideaInput.value.trim().length < 2;
-      startBtn.textContent = "进入";
-    }
-
-    async function validateAccessAndContinue() {
-      const code = accessCodeInput.value.trim();
-      if (!code) {
-        accessError.textContent = "请输入体验码。";
-        return;
-      }
-
-      accessSubmitBtn.disabled = true;
-      accessSubmitBtn.textContent = "验证中";
-      accessError.textContent = "";
-
-      try {
-        const response = await fetch("/api/access/validate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code })
-        });
-        const result = await response.json();
-
-        if (!response.ok || !result.ok) {
-          accessError.textContent = result.error || "体验码不可用。";
-          accessNote.textContent = typeof result.remaining === "number"
-            ? `体验名额剩余 ${result.remaining} 次。`
-            : "请确认体验码是否正确，或联系网站所有者。";
-          return;
-        }
-
-        state.access = {
-          mode: result.mode,
-          remaining: result.remaining,
-          sessionId: result.sessionId || `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-          grant: result.grant,
-          completed: false
-        };
-        if (state.access.mode === "invite") {
-          localStorage.setItem("edimage-access", JSON.stringify(state.access));
-        }
-        accessModal.classList.add("hidden");
-        await beginIdeaFlow(state.pendingIdea || ideaInput.value.trim());
-      } catch (error) {
-        accessError.textContent = "本地后端没有回应，请确认 server.mjs 正在运行。";
-      } finally {
-        accessSubmitBtn.disabled = false;
-        accessSubmitBtn.textContent = "进入显影";
-      }
     }
 
     function showScreen(name) {
@@ -3047,28 +2892,8 @@
         ${escapeHtml(`${state.cards.concept.join(" / ")} · ${state.cards.form} · ${state.cards.genre} · ${state.cards.style} · ${state.level.id} ${state.level.name}`)}
       `;
 
-      await completeAccessIfNeeded();
       await completeStoryIfNeeded();
       showScreen("result");
-    }
-
-    async function completeAccessIfNeeded() {
-      if (!state.access || state.access.mode !== "invite" || state.access.completed) return;
-
-      try {
-        const response = await fetch("/api/access/complete", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId: state.access.sessionId })
-        });
-        const result = await response.json();
-        if (!response.ok || !result.ok) return;
-        state.access.completed = true;
-        state.access.remaining = result.remaining;
-        localStorage.setItem("edimage-access", JSON.stringify(state.access));
-      } catch (error) {
-        // 完成计数失败不阻断用户拿到当前文本；下次验证仍以后端为准。
-      }
     }
 
     async function completeStoryIfNeeded() {
@@ -3377,6 +3202,6 @@ ${state.cards.concept.join(" / ")} · ${state.cards.form} · ${state.cards.genre
         .replaceAll("'", "&#039;");
     }
   </script>
-  <script src="/narrative-client.js"></script>
+  <script src="/narrative-client.js?entry=public"></script>
 </body>
 </html>

@@ -26,13 +26,12 @@ test("duplicates and identical effects fail rather than become template choices"
 });
 function setup(generate = async () => raw()) {
   const calls = []; let completions = 0;
-  const engine = createNarrativeEngine({ secret: "secret", generate: async (...args) => { calls.push(args); return generate(...args); }, knowledge: async () => "", authorize: async () => {}, complete: async () => ({ totalStoryCompletions: ++completions }) });
-  const grant = engine.grant({ mode: "developer" });
-  return { engine, grant, calls };
+  const engine = createNarrativeEngine({ secret: "secret", generate: async (...args) => { calls.push(args); return generate(...args); }, knowledge: async () => "", complete: async () => ({ totalStoryCompletions: ++completions }) });
+  return { engine, calls };
 }
 test("decisions only occur at planned stops; custom actions pass into the next scene", async () => {
-  const { engine, grant, calls } = setup();
-  const one = await engine.run({ action: "start", grant, idea: "母亲的手机亮了", mode: "dream" });
+  const { engine, calls } = setup();
+  const one = await engine.run({ action: "start", idea: "母亲的手机亮了", mode: "dream" });
   assert.equal(one.scene.status, "reading");
   const two = await engine.run({ action: "advance", token: one.token });
   assert.equal(two.scene.status, "decision"); assert.equal(two.scene.choices.length, 2);
@@ -43,8 +42,8 @@ test("decisions only occur at planned stops; custom actions pass into the next s
   assert.deepEqual(back.scenes, two.scenes); assert.deepEqual(back.path, two.path); assert.equal(back.undoRemaining, 1);
 });
 test("invalid choices and empty decisions do not advance", async () => {
-  const { engine, grant } = setup();
-  const one = await engine.run({ action: "start", grant, idea: "母亲的手机亮了", mode: "echo" });
+  const { engine } = setup();
+  const one = await engine.run({ action: "start", idea: "母亲的手机亮了", mode: "echo" });
   const two = await engine.run({ action: "advance", token: one.token });
   await assert.rejects(engine.run({ action: "advance", token: two.token, choiceId: "invented" }));
   await assert.rejects(engine.run({ action: "advance", token: two.token }));
@@ -54,16 +53,16 @@ test("invalid choices and empty decisions do not advance", async () => {
 });
 test("duplicate requests share one generation; provider failure never invents prose", async () => {
   let generated = 0;
-  const { engine, grant } = setup(async () => { generated++; await new Promise((r) => setTimeout(r, 5)); return raw(); });
-  const body = { action: "start", grant, idea: "母亲的手机亮了", mode: "dream" };
+  const { engine } = setup(async () => { generated++; await new Promise((r) => setTimeout(r, 5)); return raw(); });
+  const body = { action: "start", idea: "母亲的手机亮了", mode: "dream" };
   const [a, b] = await Promise.all([engine.run(body), engine.run(body)]);
   assert.equal(a.token, b.token); assert.equal(generated, 1);
   const broken = setup(async () => { throw new Error("provider unavailable"); });
-  await assert.rejects(broken.engine.run({ ...body, grant: broken.grant }), /unavailable/);
+  await assert.rejects(broken.engine.run(body), /unavailable/);
 });
 test("final prose is separately generated and completion retries are idempotent", async () => {
-  const { engine, grant } = setup(async (stage) => stage === "finalize" ? { title: "门框", body: text.repeat(5) } : raw());
-  const one = await engine.run({ action: "start", grant, idea: "母亲的手机亮了", mode: "dream" });
+  const { engine } = setup(async (stage) => stage === "finalize" ? { title: "门框", body: text.repeat(5) } : raw());
+  const one = await engine.run({ action: "start", idea: "母亲的手机亮了", mode: "dream" });
   const end = await engine.run({ action: "advance", token: one.token, end: true });
   assert.equal(end.scene.status, "ending");
   const body = { action: "finalize", token: end.token };

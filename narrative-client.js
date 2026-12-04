@@ -121,8 +121,7 @@
       const button = document.createElement("button"); button.className = "ghost-btn"; button.textContent = "重新显影";
       button.addEventListener("click", () => {
         if (!adjust.value.trim()) return;
-        if (!state.access?.grant) { openAccessModal(); return; }
-        request({ action: "start", grant: state.access?.grant, mode: story.mode, idea: `${state.idea || ideaInput.value}\n补充要求：${adjust.value.trim()}`, nonce: crypto.randomUUID() });
+        request({ action: "start", mode: story.mode, idea: `${state.idea || ideaInput.value}\n补充要求：${adjust.value.trim()}`, nonce: crypto.randomUUID() });
       });
       customPath.append(adjust, button);
     }
@@ -130,8 +129,7 @@
   }
   beginIdeaFlow = async (idea) => {
     state.idea = idea;
-    if (!state.access?.grant) { openAccessModal(); return; }
-    await request({ action: "start", idea, mode: document.querySelector('[name="narrativeMode"]:checked').value, grant: state.access.grant, nonce: crypto.randomUUID() });
+    await request({ action: "start", idea, mode: document.querySelector('[name="narrativeMode"]:checked').value, nonce: crypto.randomUUID() });
   };
   storyMarkdown = () => story?.final ? `# ${story.final.title}\n\n${story.final.body}\n` : story?.scenes.join("\n\n") || "";
   resume.addEventListener("click", () => { if (story) render(); });
