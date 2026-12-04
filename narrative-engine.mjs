@@ -124,7 +124,7 @@ facts 是完整状态替换，不是增量，包含 characters（各自目标与
       } else {
         input = String(body.input || "").trim();
         if (input.length > 2000) throw new Error("本次输入请控制在 2000 字内。");
-        if (session.current.status === "decision" && (!input || !session.current.customAllowed)) throw new Error("请完成当前决策。");
+        if (body.end !== true && session.current.status === "decision" && (!input || !session.current.customAllowed)) throw new Error("请完成当前决策。");
       }
     }
     const index = session.scenes.length + 1;

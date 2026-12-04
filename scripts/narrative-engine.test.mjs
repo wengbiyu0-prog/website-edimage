@@ -49,6 +49,8 @@ test("invalid choices and empty decisions do not advance", async () => {
   await assert.rejects(engine.run({ action: "advance", token: two.token, choiceId: "invented" }));
   await assert.rejects(engine.run({ action: "advance", token: two.token }));
   await assert.rejects(engine.run({ action: "finalize", token: two.token }));
+  const ending = await engine.run({ action: "advance", token: two.token, end: true });
+  assert.equal(ending.scene.status, "ending");
 });
 test("duplicate requests share one generation; provider failure never invents prose", async () => {
   let generated = 0;
