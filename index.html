@@ -1470,12 +1470,18 @@
             <span class="brand-line"><span>EDIMAGE</span> <span>WORLD.</span></span>
           </h1>
 
+          <fieldset class="narrative-modes" aria-label="叙事模式">
+            <label><input type="radio" name="narrativeMode" value="dream" checked />入梦</label>
+            <label><input type="radio" name="narrativeMode" value="echo" />回声</label>
+          </fieldset>
+          <button class="ghost-btn hidden" id="resumeNarrative" type="button">接续上次的故事</button>
           <form class="oracle-box" id="ideaForm">
             <div class="oracle-inner">
               <textarea id="ideaInput" rows="4" placeholder="写下一枚会生长的念头。例如：一个失眠的人在梦里收到未来自己的来信。"></textarea>
               <button class="primary-btn" id="startBtn" type="submit" disabled>进入</button>
             </div>
           </form>
+          <p id="narrativeNotice" role="status" aria-live="polite"></p>
 
           <section class="theme-selector" id="themeSelector">
             <div class="theme-title-row">
@@ -2022,6 +2028,7 @@
           mode: result.mode,
           remaining: result.remaining,
           sessionId: result.sessionId || `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          grant: result.grant,
           completed: false
         };
         if (state.access.mode === "invite") {
@@ -3370,5 +3377,6 @@ ${state.cards.concept.join(" / ")} · ${state.cards.form} · ${state.cards.genre
         .replaceAll("'", "&#039;");
     }
   </script>
+  <script src="/narrative-client.js"></script>
 </body>
 </html>

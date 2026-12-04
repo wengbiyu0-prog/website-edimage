@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
+import { createNarrativeEngine, VERSION } from "./narrative-engine.mjs";
 
 const root = resolve(process.cwd());
 const env = loadEnv();
@@ -64,8 +65,53 @@ EDIMAGE WORLD 是一个从“一句话念头”进入的文本开放世界。它
 14. 体裁、类型、流派不是标签装饰，必须改变文本形态、叙事视角、句法密度和段落结构。
 `;
 
+const narrative = createNarrativeEngine({
+  secret: env.NARRATIVE_SECRET || openRouterApiKey || wanqingApiKey || developerCode,
+  generate: async (stage, prompt) => {
+    if (!hasConfiguredAiProvider()) throw new Error("大模型尚未配置，请由开发者在 Render 设置 OPENROUTER_API_KEY。");
+    return parseJsonContent(await generateModelContent(stage, prompt));
+  },
+  knowledge: buildKnowledgePrompt,
+  authorize: async (grant, completed = false) => {
+    if (grant.mode === "developer") return;
+    const access = await getAccessState();
+    if (completed && access.completedSessions.includes(grant.sessionId)) return;
+    if (!access.issuedInviteSessions.includes(grant.sessionId) || access.inviteCompletions >= inviteLimit) throw new Error("体验名额已用完，请重新验证。");
+  },
+  complete: async (session) => withCompletionLock(async () => {
+    const access = await getAccessState();
+    if (!access.completedStorySessions.includes(session.id)) {
+      if (session.grant.mode === "invite") {
+        if (!access.issuedInviteSessions.includes(session.grant.sessionId) || access.inviteCompletions >= inviteLimit) throw new Error("体验名额已用完。");
+        access.inviteCompletions += 1;
+        access.completedSessions.push(session.grant.sessionId);
+        access.issuedInviteSessions = access.issuedInviteSessions.filter((id) => id !== session.grant.sessionId);
+      }
+      access.totalStoryCompletions = Number(access.totalStoryCompletions || 0) + 1;
+      access.completedStorySessions.push(session.id);
+      await saveAccessState(access);
+    }
+    return { totalStoryCompletions: access.totalStoryCompletions };
+  })
+});
+let completionQueue = Promise.resolve();
+function withCompletionLock(task) {
+  const next = completionQueue.then(task);
+  completionQueue = next.catch(() => {});
+  return next;
+}
+
 const server = createServer(async (req, res) => {
   try {
+    if (req.method === "POST" && req.url === "/api/narrative") {
+      try {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, await narrative.run(body));
+      } catch (error) {
+        sendJson(res, 422, { error: sanitizePublicError(error) || "生成失败，已保留进度，请重试。" });
+      }
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/generate") {
       await handleGenerate(req, res);
       return;
@@ -101,6 +147,7 @@ const server = createServer(async (req, res) => {
       sendJson(res, 200, {
         ok: true,
         app: "EDIMAGE WORLD",
+        version: VERSION,
         port,
         dataDir,
         ai: getAiHealthState(),
@@ -196,6 +243,7 @@ async function generateModelContent(stage, prompt) {
 async function generateOpenRouterContent(stage, prompt) {
   const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
+    signal: AbortSignal.timeout(90000),
     headers: {
       "Authorization": `Bearer ${openRouterApiKey}`,
       "Content-Type": "application/json",
@@ -205,13 +253,13 @@ async function generateOpenRouterContent(stage, prompt) {
     body: JSON.stringify({
       model: openRouterModel,
       messages: [
-        { role: "system", content: systemPrompt },
+        { role: "system", content: prompt.startsWith("你是 EDIMAGE WORLD V3") ? "遵守本次 EDIMAGE V3 叙事契约，严格返回 JSON。" : systemPrompt },
         { role: "user", content: prompt }
       ],
       temperature: 0.94,
       frequency_penalty: 0.35,
       presence_penalty: 0.28,
-      max_tokens: stage === "finalize" ? 1800 : 1100,
+      max_tokens: prompt.startsWith("你是 EDIMAGE WORLD V3") ? (stage === "finalize" ? 6000 : 3500) : stage === "finalize" ? 1800 : 1100,
       response_format: { type: "json_object" }
     })
   });
@@ -229,14 +277,15 @@ async function generateOpenRouterContent(stage, prompt) {
 async function generateWanqingContent(stage, prompt) {
   const response = await fetch(wanqingApiUrl, {
     method: "POST",
+    signal: AbortSignal.timeout(90000),
     headers: {
       "Authorization": `Bearer ${wanqingApiKey}`,
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
       model: wanqingModel,
-      system: systemPrompt,
-      max_tokens: stage === "finalize" ? 1800 : 1100,
+      system: prompt.startsWith("你是 EDIMAGE WORLD V3") ? "遵守本次 EDIMAGE V3 叙事契约，严格返回 JSON。" : systemPrompt,
+      max_tokens: prompt.startsWith("你是 EDIMAGE WORLD V3") ? (stage === "finalize" ? 6000 : 3500) : stage === "finalize" ? 1800 : 1100,
       temperature: 0.94,
       messages: [
         { role: "user", content: prompt }
@@ -330,7 +379,8 @@ async function handleAccessValidate(req, res) {
       ok: true,
       mode: "developer",
       remaining: "unlimited",
-      sessionId: `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`
+      sessionId: `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      grant: narrative.grant({ mode: "developer" })
     });
     return;
   }
@@ -356,7 +406,8 @@ async function handleAccessValidate(req, res) {
     ok: true,
     mode: "invite",
     remaining,
-    sessionId
+    sessionId,
+    grant: narrative.grant({ mode: "invite", sessionId })
   });
 }
 
@@ -1634,6 +1685,7 @@ function isPublicAsset(requested) {
     requested === "index.html" ||
     requested === "memory.html" ||
     requested === "styles.css" ||
+    requested === "narrative-client.js" ||
     requested === "preview-desktop.png" ||
     requested === "preview-mobile.png" ||
     requested.startsWith("pic/")
@@ -1710,5 +1762,5 @@ function loadEnv() {
     fileEnv[key] = value;
   }
 
-  return { ...process.env, ...fileEnv };
+  return { ...fileEnv, ...process.env };
 }
